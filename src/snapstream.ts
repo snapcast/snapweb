@@ -35,6 +35,15 @@ function getChromeVersion(): number | null {
 }
 
 function uuidv4(): string {
+    // crypto.randomUUID is only available in secure contexts (https/localhost);
+    // fall back to a Math.random-based UUID when it's missing or throws.
+    if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+        try {
+            return crypto.randomUUID();
+        } catch {
+            /* fall through to the manual implementation */
+        }
+    }
     return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, function (c) {
         const r = Math.random() * 16 | 0, v = c === 'x' ? r : ((r & 0x3) | 0x8);
         return v.toString(16);
@@ -178,10 +187,11 @@ class JsonMessage extends BaseMessage {
     serialize(): ArrayBuffer {
         const buffer = super.serialize();
         const view = new DataView(buffer);
-        const jsonStr = JSON.stringify(this.json);
-        view.setUint32(26, jsonStr.length, true);
         const encoder = new TextEncoder();
-        const encoded = encoder.encode(jsonStr);
+        const encoded = encoder.encode(JSON.stringify(this.json));
+        // size must be the UTF-8 byte length (matches getSize()), not the
+        // UTF-16 string length, otherwise non-ASCII payloads are truncated.
+        view.setUint32(26, encoded.length, true);
         for (let i = 0; i < encoded.length; ++i)
             view.setUint8(30 + i, encoded[i]);
         return buffer;
@@ -222,6 +232,8 @@ class HelloMessage extends JsonMessage {
 
     serialize(): ArrayBuffer {
         this.json = { "MAC": this.mac, "HostName": this.hostname, "Version": this.version, "ClientName": this.clientName, "OS": this.os, "Arch": this.arch, "Instance": this.instance, "ID": this.uniqueId, "SnapStreamProtocolVersion": this.snapStreamProtocolVersion };
+        if (this.auth)
+            this.json["Auth"] = { "scheme": "Basic", "param": this.auth };
         return super.serialize();
     }
 
@@ -232,6 +244,8 @@ class HelloMessage extends JsonMessage {
     os: string = "";
     arch: string = "web";
     instance: number = 1;
+    /// base64 encoded 'user:password', if the server has authorization enabled
+    auth: string | null = null;
     uniqueId: string = "";
     snapStreamProtocolVersion: number = 2;
 }
@@ -461,7 +475,10 @@ class AudioStream {
                 while ((read < readFrames) && this.chunk) {
                     const pcmChunk = this.chunk as PcmChunkMessage;
                     const pcmBuffer = pcmChunk.readFrames(readFrames - read);
-                    const normalize: number = 2 ** pcmChunk.sampleFormat.bits;
+                    // Signed PCM peaks at 2^(bits-1) (e.g. 32767 for 16-bit), so
+                    // normalize to [-1, 1) by dividing by 2^(bits-1), not 2^bits
+                    // (the latter played everything ~6 dB too quiet).
+                    const normalize: number = 2 ** (pcmChunk.sampleFormat.bits - 1);
                     let payload: any;
                     if (pcmChunk.sampleFormat.bits >= 24)
                         payload = new Int32Array(pcmBuffer);
@@ -551,7 +568,7 @@ class TimeProvider {
             if (this.diffBuffer.push((c2s - s2c) / 2) > 100)
                 this.diffBuffer.shift();
             const sorted = [...this.diffBuffer];
-            sorted.sort()
+            sorted.sort((a, b) => a - b);
             this.diff = sorted[Math.floor(sorted.length / 2)];
         }
         // console.debug("c2s: " + c2s.toFixed(2) + ", s2c: " + s2c.toFixed(2) + ", diff: " + this.diff.toFixed(2) + ", now: " + this.now().toFixed(2) + ", server.now: " + this.serverNow().toFixed(2) + ", win.now: " + window.performance.now().toFixed(2));
@@ -815,8 +832,10 @@ class WasmAudioDecoder extends Decoder {
 }
 
 class SnapStream {
-    constructor(baseUrl: string) {
+    constructor(baseUrl: string, auth: string | null = null, onRefused?: (_error: string) => void) {
         this.baseUrl = baseUrl;
+        this.auth = auth;
+        this.onRefused = onRefused;
         this.timeProvider = new TimeProvider();
 
         if (this.setupAudioContext()) {
@@ -869,6 +888,7 @@ class SnapStream {
             hello.os = navigator?.platform || "unknown";
             hello.hostname = "Snapweb client";
             hello.uniqueId = SnapStream.getClientId();
+            hello.auth = this.auth;
 
             this.sendMessage(hello);
             this.syncTime();
@@ -878,7 +898,7 @@ class SnapStream {
         this.streamsocket.onclose = () => {
             window.clearInterval(this.syncHandle);
             console.info('connection lost, reconnecting in 1s');
-            setTimeout(() => this.connect(), 1000);
+            this.reconnectHandle = window.setTimeout(() => this.connect(), 1000);
         }
     }
 
@@ -964,6 +984,12 @@ class SnapStream {
             this.gainNode.gain.value = this.serverSettings.muted ? 0 : this.serverSettings.volumePercent / 100;
             this.bufferMs = this.serverSettings.bufferMs - this.serverSettings.latency;
             console.log("ServerSettings bufferMs: " + this.serverSettings.bufferMs + ", latency: " + this.serverSettings.latency + ", volume: " + this.serverSettings.volumePercent + ", muted: " + this.serverSettings.muted);
+        } else if (type === 8) {
+            // Error: code, length of the error string, error string, ...
+            const error = new TextDecoder().decode(msg.data.slice(34, 34 + view.getUint32(30, true)));
+            console.error("Server refused the stream: " + view.getUint32(26, true) + " " + error);
+            this.stop();
+            this.onRefused?.(error);
         } else if (type === 4) {
             if (this.timeProvider) {
                 const time = new TimeMessage(msg.data);
@@ -1008,6 +1034,7 @@ class SnapStream {
 
     public stop() {
         window.clearInterval(this.syncHandle);
+        window.clearTimeout(this.reconnectHandle);
         this.stopAudio();
         this.decoder?.free();
         if (this.streamsocket.readyState === WebSocket.OPEN || this.streamsocket.readyState === WebSocket.CONNECTING) {
@@ -1049,6 +1076,9 @@ class SnapStream {
     bufferDurationMs: number = 80; // 0;
     bufferFrameCount: number = 3844; // 9600; // 2400;//8192;
     syncHandle: number = -1;
+    reconnectHandle: number = -1;
+    auth: string | null;
+    onRefused?: (_error: string) => void;
     // ageBuffer: Array<number>;
     audioBuffers: Array<PlayBuffer> = new Array<PlayBuffer>();
     freeBuffers: Array<IAudioBuffer> = new Array<IAudioBuffer>();

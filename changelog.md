@@ -5,8 +5,16 @@
 ### Features
 
 - Add vorbis support (Issue #14, PR #162)
+- New user interface: rooms, devices and settings, in English and German
+- Group names (PR #131), latency buttons (idea: PR #163), autoplay (idea: PR #160)
+- Friendly source names and player link (`display_name`, `player_url`, idea: PR #168)
+- Login for servers with `[authorization]` enabled
+- Delete connected clients, too
 
 ### Bugfixes
+
+- Fix audio sync, volume of the browser player and non-ASCII messages (PR #166)
+- Reconnect faster (PR #130)
 
 ### General
 
