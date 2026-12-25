@@ -180,7 +180,13 @@ export default function SnapWeb() {
   function changeServerUrl(url: string) {
     const newUrl = !url ? (window.location.protocol === 'https:' ? 'wss://' : 'ws://') + window.location.host : /^wss?:\/\//.test(url) ? url : 'ws://' + url;
     config.baseUrl = newUrl.replace(/\/+$/, '');
-    setServerUrl(config.baseUrl);
+    if (config.baseUrl !== serverUrl) {
+      finishDelete();
+      stopListening();
+      setServer(new Snapcast.Server());
+      setConnection({ state: 'connecting' });
+      setServerUrl(config.baseUrl);
+    }
     setToast({ text: L('Gespeichert', 'Saved') });
   }
 
