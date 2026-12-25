@@ -1,8 +1,7 @@
 # Snapweb
 
 Web client for [Snapcast](https://github.com/snapcast/snapcast), optimized for
-mobile devices, with the look and feel of
-[Snapdroid](https://github.com/snapcast/snapdroid)
+mobile devices.
 
 ## Develop
 
@@ -18,6 +17,30 @@ mobile devices, with the look and feel of
     ```bash
     npm run dev
     ```
+
+To work without a snapserver, run the simulated one with sample data:
+`node dev/mock-server.mjs`, or with a login `node dev/mock-server.mjs --auth`.
+
+## Source names and player links
+
+Two optional parameters of a stream source in `snapserver.conf` are shown in
+Snapweb, URL encoded:
+
+```ini
+source = pipe:///tmp/snapfifo?name=default&display_name=Living%20room&player_url=http%3A%2F%2F192.168.1.10%3A8081%2F
+```
+
+## Password
+
+Snapserver can ask for a login. This applies to **all** control apps and also to
+**all snapclients**: a client without a login stays silent.
+
+```ini
+[authorization]
+enabled = true
+role = all:*
+user = family:PASSWORD:all
+```
 
 ## Build for production
 

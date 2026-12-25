@@ -127,6 +127,7 @@ namespace Snapcast {
             this.volume = json.volume;
             this.rate = json.rate;
             this.playbackStatus = json.playbackStatus;
+            this.receivedAt = performance.now();
             this.position = json.position;
             this.minimumRate = json.minimumRate;
             this.maximumRate = json.maximumRate;
@@ -149,6 +150,8 @@ namespace Snapcast {
         rate?: number;
         playbackStatus?: PlaybackStatus;
         position?: number;
+        /// performance.now() when position was received, the server doesn't send it continuously
+        receivedAt: number = 0;
         minimumRate?: number;
         maximumRate?: number;
         canGoNext: boolean = false;
@@ -185,10 +188,36 @@ namespace Snapcast {
             host: string;
             path: string;
             fragment: string;
-            query: string;
+            query: Record<string, string>;
         }
 
         properties!: Properties;
+
+        /// friendly name, set with 'display_name' in the source URI
+        getName(): string {
+            return this.uri.query?.display_name || this.id;
+        }
+
+        /// web page of the player, set with 'player_url' in the source URI
+        getPlayerUrl(): string | null {
+            try {
+                const url = new URL(this.uri.query?.player_url ?? '');
+                return ['http:', 'https:'].includes(url.protocol) ? url.href : null;
+            } catch {
+                return null;
+            }
+        }
+
+        isPlaying(): boolean {
+            return this.properties.playbackStatus ? this.properties.playbackStatus === 'playing' : this.status === 'playing';
+        }
+
+        /// current position in seconds
+        getPosition(): number {
+            const { position, duration, rate } = { ...this.properties, duration: this.properties.metadata?.duration };
+            const elapsed = this.isPlaying() ? (performance.now() - this.properties.receivedAt) / 1000 * (rate ?? 1) : 0;
+            return Math.max(0, Math.min((position ?? 0) + elapsed, duration ?? Infinity));
+        }
     }
 
 
@@ -257,6 +286,8 @@ class SnapControl {
     constructor() {
         this.onChange = null;
         this.onConnectionChanged = null;
+        this.onUnauthorized = null;
+        this.onRequestError = null;
         this.server = new Snapcast.Server();
         this.msg_id = 0;
         this.status_req_id = -1;
@@ -264,53 +295,58 @@ class SnapControl {
         this.reconnection_attempts = 0;
     }
 
-    public connect(baseUrl: string) {
-        this.disconnect();
+ 
+    /// @p auth: base64 encoded 'user:password' or null
+    public connect(baseUrl: string, auth: string | null = null) {
+        this.close();
+        const reconnect = (error: string) => {
+            if (this.onConnectionChanged)
+                this.onConnectionChanged(this, false, error);
+            this.timer = setTimeout(() => this.connect(baseUrl, auth), this.getReconnectDelay() * 1000);
+        };
         try {
             this.connection = new WebSocket(baseUrl + '/jsonrpc');
-            this.connection.onmessage = (msg: MessageEvent) => this.onMessage(msg.data);
-            this.connection.onopen = () => {
-                this.reconnection_attempts = 0;
-                this.status_req_id = this.sendRequest('Server.GetStatus');
-                if (this.onConnectionChanged)
-                    this.onConnectionChanged(this, true);
-            };
-            this.connection.onerror = (ev: Event) => { console.error('error:', ev); };
-            this.connection.onclose = () => {
-                if (this.onConnectionChanged)
-                    this.onConnectionChanged(this, false, 'Connection lost, trying to reconnect.');
-                const reconnectionDelay = this.getReconnectDelay();
-                this.timer = setTimeout(() => this.connect(baseUrl), reconnectionDelay * 1000);
-            };
         } catch (e) {
-            const reconnectionDelay = this.getReconnectDelay();
-            console.info('Exception while connecting: "' + e + '", reconnecting in ' + reconnectionDelay + 's');
-            if (this.onConnectionChanged)
-                this.onConnectionChanged(this, false, 'Exception while connecting: "' + e + '", trying to reconnect.');
-            this.timer = setTimeout(() => this.connect(baseUrl), reconnectionDelay * 1000);
+            reconnect(String(e));
+            return;
         }
+        this.connection.onmessage = (msg: MessageEvent) => this.onMessage(msg.data);
+        this.connection.onopen = () => {
+            this.auth_req_id = auth ? this.sendRequest('Server.Authenticate', { scheme: 'Basic', param: auth }) : -1;
+            if (!auth)
+                this.status_req_id = this.sendRequest('Server.GetStatus');
+        };
+        this.connection.onerror = (ev: Event) => { console.error('error:', ev); };
+        this.connection.onclose = () => reconnect('Connection lost');
     }
 
     private getReconnectDelay() {
         return Math.min(1.1 ** this.reconnection_attempts++ - 1, 1);
     }
 
-    public disconnect() {
+    private close() {
         if (this.timer)
             clearTimeout(this.timer);
+        this.timer = null;
+        this.volume_timers.forEach(timer => clearTimeout(timer));
+        this.volume_timers.clear();
+        this.volume_pending.clear();
         if (this.connection) {
-            this.connection.onclose = () => { };
-            if (this.connection.readyState === WebSocket.OPEN) {
-                this.connection.close();
-            }
+            this.connection.onopen = this.connection.onmessage = this.connection.onclose = this.connection.onerror = null;
+            this.connection.close();
         }
-        if (this.onConnectionChanged)
-          
-            this.onConnectionChanged(this, false);
+    }
+
+    public disconnect() {
+        this.close();
+        this.reconnection_attempts = 0;
     }
 
     onChange: ((_this: SnapControl, _server: Snapcast.Server) => any) | null;
     onConnectionChanged: ((_this: SnapControl, _connected: boolean, _error?: string) => any) | null;
+    /// the server wants a login, or refused the one it got
+    onUnauthorized: ((_this: SnapControl, _loginFailed: boolean) => any) | null;
+    onRequestError: ((_this: SnapControl, _message: string) => any) | null;
 
     private onNotification(notification: any): boolean {
         let stream!: Snapcast.Stream;
@@ -400,6 +436,7 @@ class SnapControl {
     }
 
     public setGroupName(group_id: string, name: string) {
+        this.getGroup(group_id).name = name;
         this.sendRequest('Group.SetName', { id: group_id, name: name });
     }
 
@@ -427,13 +464,31 @@ class SnapControl {
         client.config.volume.percent = percent;
         if (mute !== undefined)
             client.config.volume.muted = mute;
-        this.sendRequest('Client.SetVolume', { id: client_id, volume: { muted: client.config.volume.muted, percent: client.config.volume.percent } });
+        // While a slider is dragged, send at most one request every 50 ms
+        const send = () => {
+            const volume = this.server.getClient(client_id)?.config.volume;
+            if (volume)
+                this.sendRequest('Client.SetVolume', { id: client_id, volume: { muted: volume.muted, percent: Math.round(volume.percent) } });
+        };
+        if (this.volume_timers.has(client_id)) {
+            this.volume_pending.add(client_id);
+            return;
+        }
+        send();
+        const next = () => {
+            if (this.volume_pending.delete(client_id)) {
+                send();
+                this.volume_timers.set(client_id, setTimeout(next, 50));
+            } else {
+                this.volume_timers.delete(client_id);
+            }
+        };
+        this.volume_timers.set(client_id, setTimeout(next, 50));
     }
 
     public setClientName(client_id: string, name: string) {
         const client = this.getClient(client_id);
-        const current_name: string = (client.config.name !== "") ? client.config.name : client.host.name;
-        if (name !== current_name) {
+        if (name !== client.config.name) {
             this.sendRequest('Client.SetName', { id: client_id, name: name });
             client.config.name = name;
         }
@@ -449,21 +504,8 @@ class SnapControl {
     }
 
     public deleteClient(client_id: string) {
-        this.sendRequest('Server.DeleteClient', { id: client_id });
-        this.server.groups.forEach((g: Snapcast.Group, gi: number) => {
-            g.clients.forEach((c: Snapcast.Client, ci: number) => {
-                if (c.id === client_id) {
-                    this.server.groups[gi].clients.splice(ci, 1);
-                }
-            })
-        })
-
-        this.server.groups.forEach((g: Snapcast.Group, gi: number) => {
-            if (g.clients.length === 0) {
-                this.server.groups.splice(gi, 1);
-            }
-        });
-        // show();
+        // the response holds the new server status
+        this.status_req_id = this.sendRequest('Server.DeleteClient', { id: client_id });
     }
 
     public setStream(group_id: string, stream_id: string) {
@@ -488,6 +530,17 @@ class SnapControl {
         this.sendRequest('Stream.Control', json);
     }
 
+    public setPosition(stream_id: string, position: number) {
+        const properties = this.getStream(stream_id).properties;
+        properties.position = position;
+        properties.receivedAt = performance.now();
+        this.control(stream_id, 'setPosition', { position: position });
+    }
+
+    public setHandlers(handlers: Pick<SnapControl, 'onChange' | 'onConnectionChanged' | 'onUnauthorized' | 'onRequestError'>) {
+        Object.assign(this, handlers);
+    }
+
     private sendRequest(method: string, params?: any): number {
         const msg: any = {
             id: ++this.msg_id,
@@ -498,8 +551,9 @@ class SnapControl {
             msg.params = params;
 
         const msgJson = JSON.stringify(msg);
-        console.debug("Sending: " + msgJson);
-        this.connection.send(msgJson);
+        console.debug("Sending: " + method);
+        if (this.connection.readyState === WebSocket.OPEN)
+            this.connection.send(msgJson);
         return this.msg_id;
     }
 
@@ -509,7 +563,21 @@ class SnapControl {
         const is_response: boolean = (json_msg.id !== undefined);
         // console.debug("Received " + (is_response ? "response" : "notification") + ", json: " + JSON.stringify(json_msg))
         if (is_response) {
-            if (json_msg.id === this.status_req_id) {
+            if (json_msg.error) {
+                if (json_msg.id === this.auth_req_id || json_msg.error.code === 401) {
+                    this.disconnect();
+                    this.onUnauthorized?.(this, json_msg.id === this.auth_req_id);
+                } else {
+                    this.onRequestError?.(this, json_msg.error.message);
+                    // our local state may be ahead of the server's now
+                    if (json_msg.id !== this.status_req_id)
+                        this.status_req_id = this.sendRequest('Server.GetStatus');
+                }
+            } else if (json_msg.id === this.auth_req_id) {
+                this.status_req_id = this.sendRequest('Server.GetStatus');
+            } else if (json_msg.id === this.status_req_id) {
+                this.reconnection_attempts = 0;
+                this.onConnectionChanged?.(this, true);
                 this.server = new Snapcast.Server(json_msg.result.server);
                 refresh = true;
             }
@@ -524,7 +592,7 @@ class SnapControl {
             }
             refresh = true;
 
-            // TODO: don't update everything, but only the changed, 
+            // TODO: don't update everything, but only the changed,
             // e.g. update the values for the volume sliders
             // if (refresh)
             //     show();
@@ -546,8 +614,11 @@ class SnapControl {
     server: Snapcast.Server;
     msg_id: number;
     status_req_id: number;
+    auth_req_id: number = -1;
+    volume_timers = new Map<string, ReturnType<typeof setTimeout>>();
+    volume_pending = new Set<string>();
     timer: ReturnType<typeof setTimeout> | null;
-    reconnection_attempts: number
+    reconnection_attempts: number;
 }
 
 

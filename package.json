@@ -11,10 +11,6 @@
     "generate-pwa-assets": "pwa-assets-generator --preset minimal-2023 public/logo.svg"
   },
   "dependencies": {
-    "@emotion/react": "^11.14.0",
-    "@emotion/styled": "^11.14.1",
-    "@mui/icons-material": "^9.5.0",
-    "@mui/material": "^9.5.0",
     "@wasm-audio-decoders/flac": "^0.2.11",
     "@wasm-audio-decoders/ogg-vorbis": "^0.1.20",
     "opus-decoder": "^0.7.12",
