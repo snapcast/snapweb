@@ -1,7 +1,27 @@
 # Snapweb
 
-Web client for [Snapcast](https://github.com/snapcast/snapcast), optimized for
-mobile devices.
+![Snapweb on three phones](doc/img/hero.jpg)
+
+Web client for [Snapcast](https://github.com/snapcast/snapcast), for phones and
+desktops, in English and German, light and dark.
+
+## Features
+
+- Rooms with source, title, playback and volume, for one speaker or the whole group
+- Groups with a name of their own
+- Latency in small steps, audible right away
+- Listen in the browser, on request with autoplay (off by default)
+- Rename and delete devices, with undo
+- Readable source names and a link to the player of a source
+- Login for servers with `[authorization]`
+
+## User interface
+
+[Guide](doc/ui.md) · [Anleitung auf Deutsch](doc/ui.de.md)
+
+| Rooms | Groups and latency | Listening and login |
+|---|---|---|
+| [![Every room at a glance](doc/img/rooms.jpg)](doc/ui.md#rooms) | [![Group, name, fine-tune](doc/img/groups.jpg)](doc/ui.md#groups-and-latency) | [![Listen and lock](doc/img/login.jpg)](doc/ui.md#password) |
 
 ## Develop
 
@@ -21,26 +41,10 @@ mobile devices.
 To work without a snapserver, run the simulated one with sample data:
 `node dev/mock-server.mjs`, or with a login `node dev/mock-server.mjs --auth`.
 
-## Source names and player links
-
-Two optional parameters of a stream source in `snapserver.conf` are shown in
-Snapweb, URL encoded:
-
-```ini
-source = pipe:///tmp/snapfifo?name=default&display_name=Living%20room&player_url=http%3A%2F%2F192.168.1.10%3A8081%2F
-```
-
-## Password
-
-Snapserver can ask for a login. This applies to **all** control apps and also to
-**all snapclients**: a client without a login stays silent.
-
-```ini
-[authorization]
-enabled = true
-role = all:*
-user = family:PASSWORD:all
-```
+The pictures in `doc/img` show the real page with this sample data. To render
+them again, run the simulated server twice (`PORT=1781` with `--auth`) and
+`npm run dev -- --host 127.0.0.1 --port 5199`, then
+`node dev/pictures.mjs <path to Chrome or Edge>`.
 
 ## Build for production
 
@@ -58,13 +62,6 @@ Prebuilt versions can be downloaded as zip archive or debian package in [Release
 
 On Android open `http://<snapserver host>:1780` in Chrome and select in the menu
 `Add to homescreen`
-
-## Screenshot
-
-Screenshot is taken on a Pixel 7 emulation in Chrome DevTools
-
-![Snapweb-Dark](https://raw.githubusercontent.com/snapcast/snapweb/master/snapweb_dark.png#gh-dark-mode-only)
-![Snapweb-Light](https://raw.githubusercontent.com/snapcast/snapweb/master/snapweb_light.png#gh-light-mode-only)
 
 ## Contributing
 

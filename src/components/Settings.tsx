@@ -4,10 +4,10 @@ import { L } from '../i18n';
 import { Card, Switch } from './Controls';
 
 const version = import.meta.env.VITE_APP_VERSION + (import.meta.env.VITE_APP_GITREV ? ` (rev ${import.meta.env.VITE_APP_GITREV.substring(0, 8)})` : '');
-const EXAMPLE = `[authorization]
+const example = () => `[authorization]
 enabled = true
-role = alle:*
-user = familie:PASSWORT:alle`;
+role = ${L('alle', 'all')}:*
+user = ${L('familie:PASSWORT:alle', 'family:PASSWORD:all')}`;
 
 type SettingsProps = {
   status: string;
@@ -50,7 +50,7 @@ export default function Settings(props: SettingsProps) {
           </Card> :
           <Card title={L('Passwortschutz', 'Password protection')} info={L('Aus. Jeder im Heimnetz kann alles steuern.', 'Off. Everyone on your network can control everything.')}>
             <p>{L('Das Passwort wird im Snapserver eingerichtet, in der Datei snapserver.conf. Danach den Server neu starten.', 'The password is set up in the snapserver, in snapserver.conf. Restart the server afterwards.')}</p>
-            <pre>{EXAMPLE}</pre>
+            <pre>{example()}</pre>
             <p className="big">{L('Achtung: Dann müssen sich auch alle Lautsprecher und Apps anmelden.', 'Careful: all speakers and apps have to sign in, too.')}</p>
             <p>{L('Geräte, die das nicht können, bleiben stumm.', 'Devices that can’t do that stay silent.')}</p>
           </Card>}

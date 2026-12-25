@@ -1,12 +1,12 @@
 // Simulated snapserver with sample data, to work on Snapweb without a real one.
 //   node dev/mock-server.mjs [--auth]      then: VITE_APP_SNAPSERVER_HOST=127.0.0.1:1780 npm run dev
-// With --auth it wants the user "familie" with the password "tür".
+// With --auth it wants the user "family" with the password "tür".
 // GET /log returns the requests received so far, without the login.
 import { createHash } from 'node:crypto';
 import { createServer } from 'node:http';
 
 const PORT = Number(process.env.PORT ?? 1780), AUTH = process.argv.includes('--auth');
-const LOGIN = Buffer.from('familie:tür').toString('base64');
+const LOGIN = Buffer.from('family:tür').toString('base64');
 const RATE = 48000, CHUNK_MS = 20, BUFFER_MS = 1000;
 const log = [];
 
@@ -21,14 +21,14 @@ const none = { canControl: false, canGoNext: false, canGoPrevious: false, canPau
 const state = {
   server: { host: { arch: 'x86_64', ip: '', mac: '', name: 'mock', os: 'Mock' }, snapserver: { controlProtocolVersion: 1, name: 'Snapserver', protocolVersion: 1, version: '0.35.0' } },
   streams: [
-    stream('spotify', { display_name: 'Musik', player_url: 'http://127.0.0.1:8081/' }, 'playing', { canControl: true, canGoNext: true, canGoPrevious: true, canPause: true, canPlay: true, canSeek: true, playbackStatus: 'playing', position: 97, metadata: { title: 'Nachtzug nach Norden', artist: ['Linie Neun'], album: 'Fahrplan', duration: 252, artUrl: 'http://127.0.0.1:9/missing.png' } }),
+    stream('spotify', { display_name: 'Music', player_url: 'http://127.0.0.1:8081/' }, 'playing', { canControl: true, canGoNext: true, canGoPrevious: true, canPause: true, canPlay: true, canSeek: true, playbackStatus: 'playing', position: 97, metadata: { title: 'Night Train North', artist: ['Line Nine'], album: 'Timetable', duration: 252, artUrl: 'http://127.0.0.1:9/missing.png' } }),
     stream('default', {}, 'playing', none),
-    stream('tv', { display_name: 'Fernseher', player_url: 'javascript:alert(1)' }, 'idle', none)],
+    stream('tv', { display_name: 'TV', player_url: 'javascript:alert(1)' }, 'idle', none)],
   groups: [
-    group('g1', 'Erdgeschoss', 'spotify', [client('wohnzimmer', 'Wohnzimmer', 46), client('kueche', 'Küche', 62), client('esszimmer', 'Esszimmer', 38)]),
-    group('g2', '', 'default', [client('bad', '', 30)]),
-    group('g3', '', 'spotify', [client('schlafzimmer', 'Schlafzimmer', 22)]),
-    group('g4', '', 'spotify', [client('terrasse', 'Terrasse', 70, { connected: false })])]
+    group('g1', 'Ground floor', 'spotify', [client('living-room', 'Living room', 46), client('kitchen', 'Kitchen', 62), client('dining-room', 'Dining room', 38)]),
+    group('g2', '', 'default', [client('bathroom', 'Bathroom', 30)]),
+    group('g3', '', 'spotify', [client('bedroom', 'Bedroom', 22)]),
+    group('g4', '', 'spotify', [client('patio', 'Patio', 70, { connected: false })])]
 };
 const clients = () => state.groups.flatMap(g => g.clients);
 const findClient = id => clients().find(c => c.id === id);
