@@ -32,7 +32,10 @@ export function joinedName(clients: Snapcast.Client[]) {
 export const visibleClients = (group: Snapcast.Group, app: { showOffline: boolean, hidden: ReadonlySet<string> }) =>
   group.clients.filter(client => (client.connected || app.showOffline) && !app.hidden.has(client.id));
 
+/// The name the user gave the group. Music Assistant names its groups 'ma_<MAC>', that's not meant to be read
+export const givenName = (group: Snapcast.Group) => /^ma_[0-9a-f]+$/i.test(group.name) ? '' : group.name;
+
 export const groupName = (group: Snapcast.Group, app: { showOffline: boolean, hidden: ReadonlySet<string> }) => {
   const clients = visibleClients(group, app);
-  return group.name || joinedName(clients.length ? clients : group.clients);
+  return givenName(group) || joinedName(clients.length ? clients : group.clients);
 };

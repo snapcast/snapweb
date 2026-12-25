@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { clientName, joinedName, useApp, type DialogState } from '../app';
+import { clientName, givenName, joinedName, useApp, type DialogState } from '../app';
 import { L } from '../i18n';
 import { Snapcast } from '../snapcontrol';
 
@@ -22,7 +22,7 @@ function Buttons({ onCancel }: { onCancel: () => void }) {
 
 function GroupDialog({ group, close }: { group: Snapcast.Group, close: () => void }) {
   const { control, server, showOffline, hidden, refresh } = useApp();
-  const [name, setName] = useState(group.name);
+  const [name, setName] = useState(givenName(group));
   const [members, setMembers] = useState(() => new Set(group.clients.map(client => client.id)));
   const [error, setError] = useState('');
   const stream = (g: Snapcast.Group) => server.getStream(g.stream_id)?.getName() ?? g.stream_id;
@@ -35,7 +35,7 @@ function GroupDialog({ group, close }: { group: Snapcast.Group, close: () => voi
       return setError(L('Wähle mindestens einen Lautsprecher.', 'Select at least one speaker.'));
     if (newName && server.groups.some(g => g !== group && g.name === newName))
       return setError(L('Diesen Gruppennamen gibt es schon.', 'That group name is already in use.'));
-    if (newName !== group.name)
+    if (newName !== givenName(group))
       control.setGroupName(group.id, newName);
     const old = group.clients.map(client => client.id);
     if (old.length !== members.size || old.some(id => !members.has(id)))
